@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KnitSession, Pattern, PatternAnalysis } from './domain/types'
 import { analyzePattern } from './domain/pattern'
 import { EXAMPLE_BUILDERS, type ExampleKey } from './domain/examples'
-import { clonePattern, sessionView, startSession, SessionError } from './domain/session'
+import { clonePattern, repairSession, sessionView, startSession, SessionError } from './domain/session'
 import {
   deletePattern,
   deleteSession,
@@ -42,6 +42,7 @@ export default function App() {
   const [dirty, setDirty] = useState(false)
   const [session, setSession] = useState<KnitSession | null>(null)
   const [previewRow, setPreviewRow] = useState(0)
+  const [previewOld, setPreviewOld] = useState<number | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
   const [booted, setBooted] = useState(false)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -79,7 +80,10 @@ export default function App() {
       setDirty(false)
       const activeSession = ss.find((s) => s.id === activeId && s.status !== 'archived')
       if (activeSession) {
-        setSession(activeSession)
+        // 中途退出恢复：校正可能残留的绞花辅助针暂置状态。
+        const repaired = repairSession(activeSession)
+        setSession(repaired)
+        if (repaired !== activeSession) void saveSession(repaired)
         if (activeSession.status === 'active') setTab('knit')
       }
       setBooted(true)
@@ -143,6 +147,7 @@ export default function App() {
       setDraft(clonePattern(found))
       setDirty(false)
       setPreviewRow(0)
+      setPreviewOld(null)
       void writeMeta(LAST_PATTERN_KEY, found.id)
       setTab('edit')
     },
@@ -205,8 +210,10 @@ export default function App() {
   const resumeSession = useCallback((id: string) => {
     const found = sessions.find((s) => s.id === id)
     if (!found) return
-    setSession(found)
-    void writeMeta(ACTIVE_SESSION_KEY, found.id)
+    const repaired = repairSession(found)
+    setSession(repaired)
+    if (repaired !== found) void saveSession(repaired)
+    void writeMeta(ACTIVE_SESSION_KEY, repaired.id)
     setTab('knit')
   }, [sessions])
 
@@ -329,7 +336,8 @@ export default function App() {
                       <span>
                         展开后共 <strong>{analysis.totalExpanded}</strong> 个操作；存储针法{' '}
                         <strong>{analysis.totalStoredStitches}</strong> 个 + 重复节点{' '}
-                        <strong>{analysis.totalRepeatNodes}</strong> 个。
+                        <strong>{analysis.totalRepeatNodes}</strong> 个 + 绞花节点{' '}
+                        <strong>{analysis.totalCableNodes}</strong> 个。
                       </span>
                       <span>
                         起针 <strong>{analysis.castOn}</strong>，共 <strong>{analysis.rows.length}</strong> 行。
@@ -424,8 +432,14 @@ export default function App() {
           <ChartPreview
             pattern={draft}
             analysis={analysis.rows}
+            lineage={analysis.lineage}
             selectedRow={Math.min(previewRow, Math.max(0, analysis.rows.length - 1))}
-            onSelectRow={setPreviewRow}
+            onSelectRow={(idx) => {
+              setPreviewRow(idx)
+              setPreviewOld(null)
+            }}
+            selectedOld={previewOld}
+            onSelectOld={(_rowIndex, workingIndex) => setPreviewOld(workingIndex)}
           />
         ) : null}
 

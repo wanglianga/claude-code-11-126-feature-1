@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { RepeatOccurrence, RowComputation } from '../domain/types'
-import { faceLabel, pathLabel, STITCH_SPEC } from '../domain/stitches'
+import { cableMetaLabel, faceLabel, pathLabel, STITCH_SPEC } from '../domain/stitches'
 
 interface LocatorProps {
   row: RowComputation
@@ -171,14 +171,14 @@ export function Locator({ row, currentFlatIndex, onJump }: LocatorProps) {
         return (
           <button
             key={`${keyPrefix}-op-${op.flatIndex}`}
-            className={`locator-op ${active ? 'is-current' : ''}`}
+            className={`locator-op ${active ? 'is-current' : ''} ${op.cable ? 'is-cable' : ''}`}
             data-testid={`locator-op-${op.flatIndex}`}
             onClick={() => onJump(op.flatIndex)}
-            title={`跳到第 ${op.flatIndex + 1} 针`}
+            title={op.cable ? `跳到绞花第 ${op.flatIndex + 1} 针：${cableMetaLabel(op.cable)}` : `跳到第 ${op.flatIndex + 1} 针`}
           >
             <span className="loc-op-idx">#{op.flatIndex + 1}</span>
-            <span className="loc-op-kind">{op.kind}</span>
-            <span className="loc-op-name">{STITCH_SPEC[op.kind].name}</span>
+            <span className="loc-op-kind">{op.cable ? 'C·K' : op.kind}</span>
+            <span className="loc-op-name">{op.cable ? cableMetaLabel(op.cable) : STITCH_SPEC[op.kind].name}</span>
           </button>
         )
       })

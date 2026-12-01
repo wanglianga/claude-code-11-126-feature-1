@@ -1,4 +1,6 @@
 import type {
+  CableMeta,
+  CableNode,
   FlatOp,
   Pattern,
   PatternAnalysis,
@@ -12,7 +14,8 @@ import type {
   RowFlatten,
   StitchKind,
 } from './types'
-import { faceForRow, STITCH_SPEC } from './stitches'
+import { faceForRow, STITCH_SPEC, cableNotation } from './stitches'
+import { buildPatternLineage } from './lineage'
 import { hashString } from './util'
 
 export const MAX_EXPANDED_OPS = 4000
@@ -34,6 +37,7 @@ interface WalkCtx {
   overflow: boolean
   storedStitches: number
   repeatNodes: number
+  cableNodes: number
   maxDepth: number
   structural: PatternIssue[]
   rowIndex: number
@@ -41,20 +45,24 @@ interface WalkCtx {
 }
 
 /** Count leaf stitches and repeat nodes in a node tree (the "stored" representation). */
-export function countStored(nodes: PatternNode[]): { stitches: number; repeats: number } {
+export function countStored(nodes: PatternNode[]): { stitches: number; repeats: number; cables: number } {
   let stitches = 0
   let repeats = 0
+  let cables = 0
   for (const node of nodes) {
     if (node.type === 'stitch') {
       stitches += 1
+    } else if (node.type === 'cable') {
+      cables += 1
     } else {
       repeats += 1
       const inner = countStored(node.children)
       stitches += inner.stitches
       repeats += inner.repeats
+      cables += inner.cables
     }
   }
-  return { stitches, repeats }
+  return { stitches, repeats, cables }
 }
 
 export function depthOf(nodes: PatternNode[], base = 0): number {
@@ -84,6 +92,7 @@ export function flattenRow(row: PatternRow, rowIndex: number): FlattenResult {
     overflow: false,
     storedStitches: 0,
     repeatNodes: 0,
+    cableNodes: 0,
     maxDepth: 0,
     structural: [],
     rowIndex,
@@ -102,16 +111,121 @@ export function flattenRow(row: PatternRow, rowIndex: number): FlattenResult {
       producedTotal: ctx.ops.reduce((sum, op) => sum + op.produce, 0),
       storedStitches: ctx.storedStitches,
       repeatNodes: ctx.repeatNodes,
+      cableNodes: ctx.cableNodes,
       maxDepth: ctx.maxDepth,
       overflow: ctx.overflow,
     },
   }
 }
 
+/** 绞花 a/b 参数允许的最大值（防止畸形数据撑爆展开）。 */
+export const MAX_CABLE_BUNDLE = 48
+
+function validateCable(node: CableNode, ctx: WalkCtx): { first: number; second: number } {
+  let first = node.first
+  let second = node.second
+  const bad = (v: unknown) =>
+    !Number.isFinite(v) || !Number.isInteger(v) || Number(v) < 1
+  if (bad(first) || bad(second)) {
+    ctx.structural.push({
+      code: 'cable-invalid',
+      severity: 'error',
+      rowIndex: ctx.rowIndex,
+      nodeId: node.id,
+      message: `绞花 ${cableNotation(node.first, node.second, node.cross)} 的束针数必须是不小于 1 的整数（已各按 1 针预览）`,
+    })
+    first = 1
+    second = 1
+  }
+  if (first > MAX_CABLE_BUNDLE || second > MAX_CABLE_BUNDLE) {
+    ctx.structural.push({
+      code: 'cable-invalid',
+      severity: 'error',
+      rowIndex: ctx.rowIndex,
+      nodeId: node.id,
+      message: `绞花单束针数超过上限 ${MAX_CABLE_BUNDLE}（已按上限预览）`,
+    })
+    first = Math.min(first, MAX_CABLE_BUNDLE)
+    second = Math.min(second, MAX_CABLE_BUNDLE)
+  }
+  if (node.cross !== 'front' && node.cross !== 'back') {
+    ctx.structural.push({
+      code: 'cable-invalid',
+      severity: 'error',
+      rowIndex: ctx.rowIndex,
+      nodeId: node.id,
+      message: '绞花交叉方向必须是「前」或「后」（已按前交叉预览）',
+    })
+  }
+  return { first, second }
+}
+
+/**
+ * 展开一个绞花节点为 a+b 个 K 针操作。
+ * 束内针柱按工作方向编号 0..a+b-1：第一束占 0..a-1，第二束占 a..a+b-1。
+ * 织造顺序是先第二束（bundle a..a+b-1）再第一束（bundle 0..a-1），
+ * 所以展开操作的 consumedStart 不按先后连续递增，而是跳回束首——
+ * 身份换位完全由每个 op 的 consumedStart 表达。
+ */
+function pushCable(node: CableNode, ctx: WalkCtx): void {
+  const { first, second } = validateCable(node, ctx)
+  const cross = node.cross === 'back' ? 'back' : 'front'
+  ctx.cableNodes += 1
+  ctx.storedStitches += 1
+  const baseConsumed = ctx.nextConsumed
+  const total = first + second
+  let stepIndex = 0
+
+  const pushKnit = (bundleIndex: number, stage: 1 | 2, withinStage: number) => {
+    const consumedStart = baseConsumed + bundleIndex
+    ctx.nextConsumed = Math.max(ctx.nextConsumed, consumedStart + 1)
+    const meta: CableMeta = {
+      cableId: node.id,
+      first,
+      second,
+      cross,
+      stepIndex,
+      stage,
+      withinStage,
+      bundleIndex,
+    }
+    ctx.ops.push({
+      key: `${node.id}@${ctx.ops.length}`,
+      nodeId: node.id,
+      kind: 'C',
+      flatIndex: ctx.ops.length,
+      consume: 1,
+      produce: 1,
+      consumedStart,
+      consumedEnd: consumedStart,
+      path: ctx.path.slice(),
+      cable: meta,
+    })
+    stepIndex += 1
+    if (ctx.ops.length > MAX_EXPANDED_OPS) {
+      ctx.overflow = true
+      ctx.fatalOverflow = true
+    }
+  }
+
+  // 先织第二束 b 针（工作方向上靠后的 b 根）。
+  for (let i = 0; i < second; i += 1) pushKnit(first + i, 1, i)
+  // 再回织第一束 a 针（暂置在辅助针上的 a 根）。
+  for (let i = 0; i < first; i += 1) pushKnit(i, 2, i)
+
+  // 整个绞花逻辑上连续消耗 a+b 根旧针；修正累计值，避免回织第一束时计数倒退。
+  ctx.nextConsumed = baseConsumed + total
+}
+
 function walk(nodes: PatternNode[], ctx: WalkCtx): void {
   for (const node of nodes) {
     if (node.type === 'stitch') {
       pushStitch(node.id, node.kind, ctx)
+      continue
+    }
+
+    if (node.type === 'cable') {
+      pushCable(node, ctx)
       continue
     }
 
@@ -293,13 +407,16 @@ export function analyzePattern(pattern: Pattern): PatternAnalysis {
   let totalExpanded = 0
   let totalStoredStitches = 0
   let totalRepeatNodes = 0
+  let totalCableNodes = 0
   for (const row of rows) {
     totalExpanded += row.expandedCount
     totalStoredStitches += row.storedStitches
     totalRepeatNodes += row.repeatNodes
+    totalCableNodes += row.cableNodes
   }
 
   const valid = issues.every((issue) => issue.severity !== 'error')
+  const lineage = buildPatternLineage(pattern, { rows })
   return {
     rows,
     issues,
@@ -307,7 +424,9 @@ export function analyzePattern(pattern: Pattern): PatternAnalysis {
     totalExpanded,
     totalStoredStitches,
     totalRepeatNodes,
+    totalCableNodes,
     castOn,
+    lineage,
   }
 }
 
@@ -394,6 +513,7 @@ function computeRow(
     expandedCount: result.flat.ops.length,
     storedStitches: result.flat.storedStitches,
     repeatNodes: result.flat.repeatNodes,
+    cableNodes: result.flat.cableNodes,
     maxDepth: result.flat.maxDepth,
     overflow: result.flat.overflow,
     issues,

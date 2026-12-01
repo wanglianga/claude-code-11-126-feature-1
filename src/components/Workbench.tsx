@@ -11,14 +11,17 @@ import {
   undoOperation,
 } from '../domain/session'
 import {
+  cableNotation,
   compactPath,
-  displaySymbol,
   faceLabel,
   pathLabel,
   STITCH_SPEC,
   SYMBOL_LABEL,
   summarizeNodes,
+  opDisplaySymbol,
 } from '../domain/stitches'
+import { analyzePattern } from '../domain/pattern'
+import { traceOrigin } from '../domain/lineage'
 import { formatTime } from '../domain/util'
 import { Chart } from './Chart'
 import { Locator } from './Locator'
@@ -68,6 +71,10 @@ export function Workbench({
   onOpenChartForRow,
 }: WorkbenchProps) {
   const view = useMemo<SessionView>(() => sessionView(session), [session])
+  const frozenLineage = useMemo(
+    () => analyzePattern(session.frozenPattern).lineage,
+    [session.frozenPattern],
+  )
   const [jumpTarget, setJumpTarget] = useState<number | null>(null)
   const stale = draftPattern ? isSessionFrozenStale(session, draftPattern) : false
 
@@ -109,8 +116,9 @@ export function Workbench({
     }
   }
 
-  const symbol = currentOp ? displaySymbol(view.face, currentOp.kind) : null
+  const symbol = currentOp ? opDisplaySymbol(view.face, currentOp) : null
   const showJumpNotice = jumpTarget !== null && jumpTarget > view.opsConfirmed
+  const cableMeta = currentOp?.cable ?? null
 
   // Keyboard shortcuts: Space/Enter confirms the current op, Backspace undoes,
   // and "T" turns the row. Ignored while typing in a field.
@@ -198,9 +206,26 @@ export function Workbench({
                             title={`图解符号：${SYMBOL_LABEL[symbol]}`}
                           />
                         ) : null}
-                        {STITCH_SPEC[currentOp.kind].name}
+                        {cableMeta ? '绞花 K 针' : STITCH_SPEC[currentOp.kind].name}
                         <span className="op-kind">{currentOp.kind}</span>
                       </div>
+                      {cableMeta ? (
+                        <div className="issue issue-warning" data-testid="cable-stage" style={{ marginTop: 8 }}>
+                          <span className="issue-icon">⌗</span>
+                          <div>
+                            <div>
+                              <b>{view.cableStageLabel}</b>
+                            </div>
+                            <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                              绞花必须按「取束 → 织第二束 {cableMeta.second} 针 → 回织第一束 {cableMeta.first} 针」完成；
+                              未全部完成前不能标记整条已织。
+                              {view.awaitingCableHold
+                                ? ' 下一次确认先执行取束（不产生新针）。'
+                                : ''}
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
                       <div className="helper-text" style={{ marginTop: 6 }}>
                         不留空位：<b>{pathLabel(currentOp.path)}</b>
                         {symbol ? ` · 图示为${SYMBOL_LABEL[symbol]}` : ''}
@@ -211,6 +236,12 @@ export function Workbench({
                           : currentOp.consumedStart === currentOp.consumedEnd
                             ? `消耗旧针 #${currentOp.consumedStart + 1}，产出 1 根新针。`
                             : `消耗旧针 #${currentOp.consumedStart + 1}–#${currentOp.consumedEnd + 1}（${currentOp.consume} 根），合并产出 1 根新针。`}
+                        {currentOp.consume > 0
+                          ? (() => {
+                              const source = frozenLineage.rows[view.rowIndex]?.entry[currentOp.consumedStart]
+                              return source ? ` 针柱身份：${traceOrigin(source.origin)}。` : ''
+                            })()
+                          : ''}
                       </div>
                       {view.rowComplete ? (
                         <div className="issue issue-ok" style={{ marginTop: 10 }}>
@@ -276,9 +307,11 @@ export function Workbench({
                   className="btn btn-primary big-confirm"
                   data-testid="confirm-op"
                   disabled={!nextOp || session.status !== 'active'}
-                  onClick={() => act(confirmOperation, '完成一针')}
+                  onClick={() => act(confirmOperation, view.awaitingCableHold ? '已完成取束' : '完成一针')}
                 >
-                  完成这一针 · {nextOp ? nextOp.kind : '—'}
+                  {view.awaitingCableHold && nextOp?.cable
+                    ? `取束 · ${cableNotation(nextOp.cable.first, nextOp.cable.second, nextOp.cable.cross)} 第一束上辅助针`
+                    : `完成这一针 · ${nextOp ? nextOp.kind : '—'}`}
                 </button>
                 <button
                   className="btn"
@@ -348,11 +381,13 @@ export function Workbench({
                   row={view.row}
                   confirmed={view.opsConfirmed}
                   onSelectOp={handleJump}
+                  lineage={frozenLineage}
                 />
               </div>
               <div className="helper-text" style={{ marginTop: 10 }}>
                 每个操作画成一格（上方），并用彩色梯形标明它消耗的旧针范围（下方旧针条）。
-                与旧针对应关系由梯形对齐表达，而不是靠等宽格子猜。虚线梯形＝挂针不消耗旧针，落在两根旧针之间。
+                与旧针对应关系由梯形对齐表达，而不是靠等宽格子猜。虚线梯形＝挂针不消耗旧针，落在两根旧针之间；
+                <b>绞花是跨越多格的交叉带</b>，点击带端可高亮它进入和离开的针柱，未完成前不能把整条绞花标记已织。
               </div>
             </div>
           </div>

@@ -1,14 +1,18 @@
 import { useState } from 'react'
 import type {
+  CableCross,
+  CableNode,
   Pattern,
   PatternIssue,
   PatternNode,
   RowComputation,
   StitchKind,
 } from '../domain/types'
-import { STITCH_LABEL, faceForRow, faceLabel, summarizeNodes } from '../domain/stitches'
+import { STITCH_LABEL, cableNodeLabel, faceForRow, faceLabel, summarizeNodes } from '../domain/stitches'
 import { MAX_DEPTH, MAX_REPEAT_COUNT } from '../domain/pattern'
 import {
+  addCable,
+  addCableInsideRepeat,
   addRepeat,
   addRow,
   addStitch,
@@ -16,6 +20,7 @@ import {
   moveRow,
   removeNodeFromRow,
   removeRow,
+  setCableParams,
   setCastOn,
   setPatternName,
   setRepeatCount,
@@ -66,6 +71,23 @@ export function PatternEditor({
     const row = pattern.rows.find((r) => r.id === rowId)
     if (!row) return
     onChange(addRepeat(pattern, rowId, row.nodes.length ? row.nodes[row.nodes.length - 1].id : null))
+  }
+
+  const appendCable = (rowId: string, cross: CableCross) => {
+    const row = pattern.rows.find((r) => r.id === rowId)
+    if (!row) return
+    onChange(addCable(pattern, rowId, row.nodes.length ? row.nodes[row.nodes.length - 1].id : null, cross))
+    setMessage(null)
+  }
+
+  const changeCableParams = (rowId: string, nodeId: string, patch: Partial<Pick<CableNode, 'first' | 'second' | 'cross'>>) => {
+    const { pattern: next, error } = setCableParams(pattern, rowId, nodeId, patch)
+    if (error) {
+      setMessage(error)
+      return
+    }
+    setMessage(null)
+    onChange(next)
   }
 
   const changeRepeatCount = (rowId: string, nodeId: string, raw: string) => {
@@ -186,6 +208,11 @@ export function PatternEditor({
                   <span className="chip">旧针 {comp?.oldCount ?? 0}</span>
                   <span className="chip">消耗 {comp?.consumedTotal ?? 0}</span>
                   <span className="chip">产出 {comp?.producedCount ?? 0}</span>
+                  {comp && comp.cableNodes > 0 ? (
+                    <span className="chip chip-cable" data-testid={`row-cable-chip-${index}`}>
+                      绞花 {comp.cableNodes}
+                    </span>
+                  ) : null}
                   {rowErr.length === 0 ? (
                     <span className="badge badge-ok">平衡</span>
                   ) : (
@@ -239,6 +266,10 @@ export function PatternEditor({
                     onAddInsideRepeat={(repeatId, kind) =>
                       onChange(addStitchInsideRepeat(pattern, row.id, repeatId, kind))
                     }
+                    onAddCableInsideRepeat={(repeatId, cross) => {
+                      onChange(addCableInsideRepeat(pattern, row.id, repeatId, cross))
+                    }}
+                    onChangeCable={(nodeId, patch) => changeCableParams(row.id, nodeId, patch)}
                     onCycleKind={(nodeId, kind) =>
                       onChange(setStitchKind(pattern, row.id, nodeId, kind))
                     }
@@ -260,6 +291,22 @@ export function PatternEditor({
                   ))}
                   <button className="btn btn-sm" disabled={disabled} onClick={() => appendRepeat(row.id)}>
                     [ ] 重复段
+                  </button>
+                  <button
+                    className="btn btn-sm btn-cable"
+                    disabled={disabled}
+                    onClick={() => appendCable(row.id, 'front')}
+                    title="在行尾插入 C(2,2,前) 绞花：第一束压在上方"
+                  >
+                    ⌗ 绞花 C(前)
+                  </button>
+                  <button
+                    className="btn btn-sm btn-cable"
+                    disabled={disabled}
+                    onClick={() => appendCable(row.id, 'back')}
+                    title="在行尾插入 C(2,2,后) 绞花：第二束压在上方"
+                  >
+                    ⌗ 绞花 C(后)
                   </button>
                   <button
                     className="btn btn-sm"
@@ -333,6 +380,8 @@ interface NodeListProps {
   onChangeRepeatLabel: (nodeId: string, label: string) => void
   onRemove: (nodeId: string) => void
   onAddInsideRepeat: (repeatId: string, kind: StitchKind) => void
+  onAddCableInsideRepeat: (repeatId: string, cross: CableCross) => void
+  onChangeCable: (nodeId: string, patch: Partial<Pick<CableNode, 'first' | 'second' | 'cross'>>) => void
   onCycleKind: (nodeId: string, kind: StitchKind) => void
 }
 
@@ -340,8 +389,78 @@ function NodeList(props: NodeListProps) {
   const { nodes, disabled, selection, onSelect } = props
   return (
     <>
-      {nodes.map((node) =>
-        node.type === 'stitch' ? (
+      {nodes.map((node) => {
+        if (node.type === 'cable') {
+          const selected = selection?.nodeId === node.id
+          return (
+            <div
+              key={node.id}
+              className={`node-cable ${selected ? 'selected' : ''}`}
+              onClick={() => onSelect(node.id)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') onSelect(node.id)
+              }}
+              title={`${cableNodeLabel(node)} · 消耗 ${node.first + node.second} 针、产出 ${node.first + node.second} 针，出口顺序为第二束再第一束`}
+            >
+              <div className="cable-head" onClick={(e) => e.stopPropagation()}>
+                <span className="cable-mark">⌗</span>
+                <span className="cable-notation">C(</span>
+                <input
+                  className="cable-count-input"
+                  type="number"
+                  min={1}
+                  max={48}
+                  value={node.first}
+                  disabled={disabled}
+                  aria-label="第一束针数 a"
+                  onChange={(e) => props.onChangeCable(node.id, { first: Number(e.target.value) })}
+                />
+                <span className="cable-notation">,</span>
+                <input
+                  className="cable-count-input"
+                  type="number"
+                  min={1}
+                  max={48}
+                  value={node.second}
+                  disabled={disabled}
+                  aria-label="第二束针数 b"
+                  onChange={(e) => props.onChangeCable(node.id, { second: Number(e.target.value) })}
+                />
+                <span className="cable-notation">,</span>
+                <select
+                  className="cable-cross-select"
+                  value={node.cross}
+                  disabled={disabled}
+                  aria-label="交叉方向"
+                  onChange={(e) => props.onChangeCable(node.id, { cross: e.target.value as CableCross })}
+                >
+                  <option value="front">前</option>
+                  <option value="back">后</option>
+                </select>
+                <span className="cable-notation">)</span>
+                <span className="chip" style={{ marginLeft: 6 }}>
+                  {node.first + node.second} 针换位
+                </span>
+                {!disabled ? (
+                  <button
+                    className="btn btn-sm btn-danger"
+                    style={{ padding: '1px 6px', fontSize: 11, marginLeft: 'auto' }}
+                    onClick={() => props.onRemove(node.id)}
+                  >
+                    删
+                  </button>
+                ) : null}
+              </div>
+              <div className="cable-desc">
+                取连续 {node.first + node.second} 针：第一束 {node.first} 针暂置辅助针（{node.cross === 'front' ? '织物前方' : '织物后方'}），
+                先织第二束 {node.second} 针，再回织第一束；每针按 K 完成，出口身份顺序＝第二束 → 第一束。
+              </div>
+            </div>
+          )
+        }
+        return node.type === 'stitch' ? (
           <div
             key={node.id}
             className={`node-stitch ${selection?.nodeId === node.id ? 'selected' : ''}`}
@@ -444,11 +563,31 @@ function NodeList(props: NodeListProps) {
                     +{k}
                   </button>
                 ))}
+                <button
+                  className="btn btn-sm btn-cable"
+                  style={{ padding: '1px 6px', fontSize: 11 }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    props.onAddCableInsideRepeat(node.id, 'front')
+                  }}
+                >
+                  +C(前)
+                </button>
+                <button
+                  className="btn btn-sm btn-cable"
+                  style={{ padding: '1px 6px', fontSize: 11 }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    props.onAddCableInsideRepeat(node.id, 'back')
+                  }}
+                >
+                  +C(后)
+                </button>
               </div>
             ) : null}
           </div>
-        ),
-      )}
+        )
+      })}
       {nodes.length === 0 ? (
         <span className="muted" style={{ fontSize: 12 }}>
           （空行）

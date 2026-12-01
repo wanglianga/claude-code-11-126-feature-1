@@ -243,6 +243,31 @@ function validateNode(raw: unknown, path: string, depth: number, errors: string[
       kind: node.kind as StitchKind,
     }
   }
+  if (node.type === 'cable') {
+    const first = Number(node.first)
+    const second = Number(node.second)
+    if (!Number.isInteger(first) || first < 1 || first > 999) {
+      errors.push(`${path}: 绞花第一束针数必须是 1–999 的整数`)
+      return null
+    }
+    if (!Number.isInteger(second) || second < 1 || second > 999) {
+      errors.push(`${path}: 绞花第二束针数必须是 1–999 的整数`)
+      return null
+    }
+    const cross = node.cross === 'back' ? 'back' : node.cross === 'front' ? 'front' : null
+    if (!cross) {
+      errors.push(`${path}: 绞花交叉方向必须是 front（前）或 back（后）`)
+      return null
+    }
+    return {
+      type: 'cable',
+      id: typeof node.id === 'string' ? node.id : genId('cb'),
+      first,
+      second,
+      cross,
+      label: typeof node.label === 'string' ? node.label : undefined,
+    }
+  }
   if (node.type === 'repeat') {
     const count = Number(node.count)
     if (!Number.isInteger(count) || count < 1 || count > 999) {
@@ -337,6 +362,11 @@ function validateSession(raw: unknown, path: string, errors: string[]): KnitSess
   const progress = (s.progress ?? {}) as Record<string, unknown>
   const rowIndex = Number.isInteger(s.rowIndex) ? (s.rowIndex as number) : 0
   const opsConfirmed = Number.isInteger(s.opsConfirmed) ? (s.opsConfirmed as number) : 0
+  const heldRaw = (s.heldCable ?? null) as { cableId?: unknown; flatIndex?: unknown } | null
+  const heldCable =
+    heldRaw && typeof heldRaw.cableId === 'string' && Number.isInteger(heldRaw.flatIndex)
+      ? { cableId: heldRaw.cableId, flatIndex: heldRaw.flatIndex as number }
+      : null
   return {
     id: typeof s.id === 'string' ? s.id : genId('ses'),
     patternId: typeof s.patternId === 'string' ? s.patternId : frozen.id,
@@ -347,11 +377,13 @@ function validateSession(raw: unknown, path: string, errors: string[]): KnitSess
     rowIndex: Math.max(0, rowIndex),
     opsConfirmed: Math.max(0, opsConfirmed),
     status,
+    heldCable,
     progress: {
       oldConsumed: Number(progress.oldConsumed) || 0,
       newProduced: Number(progress.newProduced) || 0,
       currentFlatIndex: Number(progress.currentFlatIndex) || 0,
       repeatCursor: Array.isArray(progress.repeatCursor) ? (progress.repeatCursor as never) : [],
+      cable: null,
     },
     events: Array.isArray(s.events) ? (s.events as never) : [],
     startedAt: typeof s.startedAt === 'string' ? s.startedAt : nowIso(),

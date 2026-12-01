@@ -1,5 +1,5 @@
-import type { Pattern, PatternNode, PatternRow, StitchKind } from './types'
-import { MAX_DEPTH, MAX_REPEAT_COUNT } from './pattern'
+import type { CableCross, CableNode, Pattern, PatternNode, PatternRow, StitchKind } from './types'
+import { MAX_CABLE_BUNDLE, MAX_DEPTH, MAX_REPEAT_COUNT } from './pattern'
 import { genId, nowIso } from './util'
 
 export function updateNode(
@@ -226,6 +226,57 @@ export function addRepeat(pattern: Pattern, rowId: string, afterNodeId: string |
   return withRowNodes(pattern, rowId, insertAfter(row.nodes, afterNodeId, node))
 }
 
+export function makeCableNode(first = 2, second = 2, cross: CableCross = 'front'): CableNode {
+  return { type: 'cable', id: genId('cb'), first, second, cross }
+}
+
+export function addCable(
+  pattern: Pattern,
+  rowId: string,
+  afterNodeId: string | null,
+  cross: CableCross = 'front',
+): Pattern {
+  const row = pattern.rows.find((r) => r.id === rowId)
+  if (!row) return pattern
+  return withRowNodes(pattern, rowId, insertAfter(row.nodes, afterNodeId, makeCableNode(2, 2, cross)))
+}
+
+/** 修改绞花参数；非法值返回错误信息且不改花样。 */
+export function setCableParams(
+  pattern: Pattern,
+  rowId: string,
+  nodeId: string,
+  patch: Partial<Pick<CableNode, 'first' | 'second' | 'cross'>>,
+): { pattern: Pattern; error?: string } {
+  const row = pattern.rows.find((r) => r.id === rowId)
+  if (!row) return { pattern }
+  const node = findNode(row.nodes, nodeId)
+  if (!node || node.type !== 'cable') return { pattern }
+  const nextFirst = patch.first ?? node.first
+  const nextSecond = patch.second ?? node.second
+  for (const value of [nextFirst, nextSecond]) {
+    if (!Number.isInteger(value) || value < 1) {
+      return { pattern, error: '绞花每束针数必须是不小于 1 的整数' }
+    }
+    if (value > MAX_CABLE_BUNDLE) {
+      return { pattern, error: `绞花单束针数最多 ${MAX_CABLE_BUNDLE}` }
+    }
+  }
+  const nextCross = patch.cross ?? node.cross
+  if (nextCross !== 'front' && nextCross !== 'back') {
+    return { pattern, error: '交叉方向只能是前或后' }
+  }
+  return {
+    pattern: withRowNodes(
+      pattern,
+      rowId,
+      updateNode(row.nodes, nodeId, (n) =>
+        n.type === 'cable' ? { ...n, first: nextFirst, second: nextSecond, cross: nextCross } : n,
+      ),
+    ),
+  }
+}
+
 export function addStitchInsideRepeat(
   pattern: Pattern,
   rowId: string,
@@ -235,6 +286,24 @@ export function addStitchInsideRepeat(
   const row = pattern.rows.find((r) => r.id === rowId)
   if (!row) return pattern
   const node: PatternNode = { type: 'stitch', id: genId('st'), kind }
+  return withRowNodes(
+    pattern,
+    rowId,
+    updateNode(row.nodes, repeatId, (n) =>
+      n.type === 'repeat' ? { ...n, children: [...n.children, node] } : n,
+    ),
+  )
+}
+
+export function addCableInsideRepeat(
+  pattern: Pattern,
+  rowId: string,
+  repeatId: string,
+  cross: CableCross,
+): Pattern {
+  const row = pattern.rows.find((r) => r.id === rowId)
+  if (!row) return pattern
+  const node: PatternNode = makeCableNode(2, 2, cross)
   return withRowNodes(
     pattern,
     rowId,

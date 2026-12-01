@@ -53,6 +53,34 @@ export function StitchGlyph({ symbol, size = 22, title }: GlyphProps) {
         </>
       )
       break
+    case 'cableFront':
+    case 'cableBack': {
+      // 绞花：两条互相交叉的斜带，代表两束针柱换位。
+      // 实线＝压在上方的一束，虚线＝被压在下方的一束：
+      // 前交叉时第一束（右上→左下走向）压上；后交叉相反。
+      const front = symbol === 'cableFront'
+      const solid = { ...common, strokeWidth: stroke * 1.6 }
+      const dashed = { ...common, strokeWidth: stroke * 1.6, strokeDasharray: '3 3' }
+      shape = (
+        <>
+          {/* A 束：左上 → 右下 */}
+          <path
+            d={`M${size * 0.28} ${size * 0.18} L${size * 0.72} ${size * 0.82}`}
+            {...(front ? dashed : solid)}
+          />
+          {/* B 束：右上 → 左下（前交叉时此束压上） */}
+          <path
+            d={`M${size * 0.72} ${size * 0.18} L${size * 0.28} ${size * 0.82}`}
+            {...(front ? solid : dashed)}
+          />
+          <circle cx={size * 0.28} cy={size * 0.18} r={size * 0.07} fill={common.stroke} stroke="none" />
+          <circle cx={size * 0.72} cy={size * 0.18} r={size * 0.07} fill={common.stroke} stroke="none" />
+          <circle cx={size * 0.28} cy={size * 0.82} r={size * 0.07} fill={common.stroke} stroke="none" />
+          <circle cx={size * 0.72} cy={size * 0.82} r={size * 0.07} fill={common.stroke} stroke="none" />
+        </>
+      )
+      break
+    }
   }
   return (
     <svg
@@ -75,6 +103,7 @@ const KIND_TO_SYMBOL_RS: Record<StitchKind, DisplaySymbol> = {
   P: 'purl',
   YO: 'yo',
   D: 'dec',
+  C: 'cableFront',
 }
 
 /** Glyph for a stitch kind assuming it is shown worked on a right-side row. */

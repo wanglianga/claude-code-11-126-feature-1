@@ -185,3 +185,52 @@ describe('app keyboard shortcuts', () => {
     await waitFor(() => expect(screen.getByTestId('current-op')).toHaveTextContent('K'))
   })
 })
+
+describe('绞花端到端', () => {
+  it('打开六针绞花示例：图解交叉带、身份序列与取束微步骤', async () => {
+    const user = userEvent.setup()
+    await bootApp()
+    await user.click(screen.getByTestId('tab-library'))
+    await user.click(screen.getByRole('button', { name: '六针绞花换位校验' }))
+
+    // 预览页：身份溯源面板与交叉带（第 1 行含绞花）
+    await user.click(screen.getByTestId('tab-preview'))
+    const lineage = await screen.findByTestId('lineage-panel')
+    await waitFor(() =>
+      expect(within(lineage).getByTestId('lineage-exit')).toHaveTextContent('CABDEF'),
+    )
+
+    // 图解里有交叉带，点击后高亮进入/离开针柱
+    let band = document.querySelector('[data-testid="cable-band-0"]')
+    expect(band).toBeTruthy()
+    await user.click(band as Element)
+    expect(document.querySelectorAll('[data-cable-highlight="true"]').length).toBe(6)
+
+    // 切到第 2 行，入口逆序
+    await user.click(screen.getByRole('button', { name: /第 2 行/ }))
+    await waitFor(() =>
+      expect(within(lineage).getByTestId('lineage-entry')).toHaveTextContent('FEDBAC'),
+    )
+    // 点选第五个入口（A）
+    const entryChips = within(lineage).getByTestId('lineage-entry').querySelectorAll('.identity-chip')
+    await user.click(entryChips[4])
+    expect(within(lineage).getByTestId('lineage-trace')).toHaveTextContent('A')
+
+    // 开始跟织：第一次确认是取束（不推进针数），随后逐针织完绞花
+    await user.click(screen.getByTestId('tab-edit'))
+    await startKnittingFromEditor(user)
+    const stage = await screen.findByTestId('cable-stage')
+    expect(stage).toHaveTextContent('取束')
+    const confirm = screen.getByTestId('confirm-op')
+    await user.click(confirm) // 取束
+    await waitFor(() => expect(screen.getByTestId('cable-stage')).toHaveTextContent('织第二束'))
+    await user.click(confirm) // 第二束 1 针
+    await waitFor(() => expect(screen.getByTestId('cable-stage')).toHaveTextContent('回织第一束'))
+    await user.click(confirm)
+    await user.click(confirm) // 第一束 2 针，绞花完成
+    await waitFor(() => expect(screen.queryByTestId('cable-stage')).not.toBeInTheDocument())
+    // 行未完成（还剩 3 个余针 K），继续完成后可换向
+    for (let i = 0; i < 3; i += 1) await user.click(confirm)
+    await waitFor(() => expect(screen.getByTestId('turn-row')).toBeEnabled())
+  })
+})

@@ -11,13 +11,15 @@ import { analyzePattern } from '../domain/pattern'
 import { formatTime } from '../domain/util'
 import { faceLabel } from '../domain/stitches'
 
+import type { ExampleKey } from '../domain/examples'
+
 interface LibraryProps {
   patterns: Pattern[]
   sessions: KnitSession[]
   currentPatternId: string | null
   onOpenPattern: (id: string) => void
   onDeletePattern: (id: string) => void
-  onNewPattern: (kind: 'six' | 'nested' | 'blank') => void
+  onNewPattern: (kind: ExampleKey) => void
   onImport: (patterns: Pattern[], sessions: KnitSession[]) => Promise<void>
   onExportOne: (pattern: Pattern) => void
   onError: (msg: string) => void
@@ -105,6 +107,12 @@ export function Library({
             </button>
             <button className="btn btn-sm" onClick={() => onNewPattern('nested')}>
               嵌套花边（定位演示）
+            </button>
+            <button className="btn btn-sm btn-cable" onClick={() => onNewPattern('cable')}>
+              六针绞花换位校验
+            </button>
+            <button className="btn btn-sm btn-cable" onClick={() => onNewPattern('wide')}>
+              宽片中央六针绞花
             </button>
             <button className="btn btn-sm" onClick={() => onNewPattern('blank')}>
               空白花样

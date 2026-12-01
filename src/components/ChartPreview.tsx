@@ -1,17 +1,21 @@
 import { useState } from 'react'
-import type { Pattern, RowComputation } from '../domain/types'
-import { chartDirection, faceLabel, STITCH_LEGEND, displaySymbol, pathLabel, STITCH_SPEC, SYMBOL_LABEL } from '../domain/stitches'
+import type { Pattern, PatternLineage, RowComputation } from '../domain/types'
+import { chartDirection, faceLabel, STITCH_LEGEND, cableMetaLabel, opDisplaySymbol, pathLabel, STITCH_SPEC, SYMBOL_LABEL } from '../domain/stitches'
 import { Chart } from './Chart'
+import { LineagePanel } from './LineagePanel'
 import { StitchGlyph } from './StitchGlyph'
 
 interface PreviewProps {
   pattern: Pattern
   analysis: RowComputation[]
+  lineage?: PatternLineage
   selectedRow: number
   onSelectRow: (index: number) => void
+  onSelectOld?: (rowIndex: number, workingIndex: number) => void
+  selectedOld?: number | null
 }
 
-export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: PreviewProps) {
+export function ChartPreview({ pattern, analysis, lineage, selectedRow, onSelectRow, onSelectOld, selectedOld }: PreviewProps) {
   const [showFlatTable, setShowFlatTable] = useState(true)
   const row = analysis[selectedRow] ?? analysis[0]
   const dir = row ? chartDirection(row.face) : 'ltr'
@@ -52,6 +56,7 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
                 <span className="chip">展开操作 {row.expandedCount}</span>
                 <span className="chip">存储针法 {row.storedStitches}</span>
                 <span className="chip">重复节点 {row.repeatNodes}</span>
+                <span className="chip">绞花节点 {row.cableNodes}</span>
                 <span className="badge badge-ok">平衡</span>
               </div>
 
@@ -66,7 +71,11 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
               </div>
 
               <div className="chart-wrap" style={{ marginTop: 12 }}>
-                <Chart row={row} />
+                <Chart
+                  row={row}
+                  lineage={lineage}
+                  onSelectOld={onSelectOld ? (j) => onSelectOld(row.rowIndex, j) : undefined}
+                />
               </div>
 
               {row.note ? (
@@ -99,7 +108,7 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
                     </thead>
                     <tbody>
                       {row.ops.map((op) => {
-                        const sym = displaySymbol(row.face, op.kind)
+                        const sym = opDisplaySymbol(row.face, op)
                         return (
                           <tr key={op.key} className={row.overrun && row.overrun.flatIndex === op.flatIndex ? 'is-overrun' : ''}>
                             <td className="mono">{op.flatIndex + 1}</td>
@@ -107,7 +116,14 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
                               <StitchGlyph symbol={sym} size={20} title={SYMBOL_LABEL[sym]} />
                             </td>
                             <td>
-                              <b>{op.kind}</b> <span className="muted">{STITCH_SPEC[op.kind].name}</span>
+                              {op.cable ? (
+                                <b title="绞花展开出的 K 针">C·K</b>
+                              ) : (
+                                <b>{op.kind}</b>
+                              )}{' '}
+                              <span className="muted">
+                                {op.cable ? cableMetaLabel(op.cable) : STITCH_SPEC[op.kind].name}
+                              </span>
                             </td>
                             <td>
                               <span className="path-tag">{pathLabel(op.path)}</span>
@@ -133,6 +149,10 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
         </div>
       </div>
 
+      {lineage ? (
+        <LineagePanel lineage={lineage} rowIndex={row.rowIndex} selectedEntry={selectedOld} />
+      ) : null}
+
       <div className="panel">
         <div className="panel-head">
           <h2>针法图例</h2>
@@ -148,11 +168,26 @@ export function ChartPreview({ pattern, analysis, selectedRow, onSelectRow }: Pr
                 </div>
               </div>
             ))}
+            <div className="legend-item">
+              <StitchGlyph symbol="cableFront" size={26} />
+              <div className="legend-text">
+                <span className="legend-name">C(a,b,前) 前交叉绞花</span>
+                <span className="legend-rule">消耗 a+b · 产出 a+b · 第一束压上</span>
+              </div>
+            </div>
+            <div className="legend-item">
+              <StitchGlyph symbol="cableBack" size={26} />
+              <div className="legend-text">
+                <span className="legend-name">C(a,b,后) 后交叉绞花</span>
+                <span className="legend-rule">消耗 a+b · 产出 a+b · 第二束压上</span>
+              </div>
+            </div>
           </div>
           <div className="helper-text" style={{ marginTop: 12 }}>
             每个操作产出画成一格；下方旧针条编号表示本行进入时的旧针顺序。梯形宽度＝该操作消耗的旧针数，
-            D 右并针跨两根旧针，YO 挂针不落旧针（虚线落在两根旧针之间）。正面行的旧针条从右往左编号，
-            反面行从左往右编号。
+            D 右并针跨两根旧针，YO 挂针不落旧针（虚线落在两根旧针之间）。<b>绞花画成跨越多格的交叉带</b>：
+            实线带压在虚线带之上，前后只决定两束的视觉上下关系；点击交叉带可高亮它进入的旧针柱与离开的新针柱。
+            正面行的旧针条从右往左编号，反面行从左往右编号——反面行仍按实际工作方向取束，屏幕左右不能直接当第一/第二束。
           </div>
         </div>
       </div>
